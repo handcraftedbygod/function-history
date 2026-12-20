@@ -1,92 +1,84 @@
-# funchist
+# function-history (`funchist`)
 
-`git log -L` follows a line range in one file. `funchist` follows one function. Give it a git repo and a function name. It walks first-parent history, keeps the commits that changed that function, and prints the function body at each of those steps. If the function is renamed or moved to another file, the timeline continues.
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+![Zero dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)
+![Typed: strict mypy](https://img.shields.io/badge/typing-strict%20mypy-blue)
 
-Python definitions are read with the AST. The HTML timeline is a single page: each card is one changing commit, with the body at that step.
+**Walk git history for a single function and print its body at every commit that changed it — even after it gets renamed or moved to another file.**
 
-## Setup
+`git log -L` tracks a line range in one file and breaks when a function moves or changes names. `funchist` parses Python with the AST (plus a lightweight JS/TS matcher), skips commits that did not touch the function, and follows renames and file moves by body similarity.
 
-Python 3.11 or newer, and `git` on `PATH`. No Python runtime dependencies.
+![Animated demo of funchist following greet across five commits, skipping an unchanged README commit and tracking its rename and move to welcome in greetings.py](docs/assets/demo.gif)
+
+---
+
+## Quickstart
+
+Requires **Python 3.11+** and `git` on `PATH`. Zero Python runtime dependencies.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
+
+# 1. Run the built-in demo (creates a fixture repo and follows greet -> welcome)
+funchist demo --dir /tmp/funchist-demo-repo --html /tmp/funchist-timeline.html
+
+# 2. Ask for the new name and recover the full earlier history
+funchist /tmp/funchist-demo-repo welcome
 ```
 
-## Demo
+---
 
-This is the command to run for a review. It builds the fixture repository, follows `greet` across a rename and a file move, and writes an HTML timeline.
-
-```bash
-rm -rf /tmp/funchist-demo-repo /tmp/funchist-timeline.html
-PYTHONPATH=src python3 -m funchist demo --dir /tmp/funchist-demo-repo --html /tmp/funchist-timeline.html
-```
-
-A reviewer should see five steps:
-
-1. **Add greet** - `greet` appears in `hello.py` as `return 'hi ' + name`.
-2. **Greet uses an f-string** - the body becomes `return f'hi {name}'`.
-3. **Greet strips the name** - the body stores `name.strip()` and returns that.
-4. **Rename greet to welcome and move it** - the same body is now `welcome` in `greetings.py`. The card is labeled `renamed and moved`.
-5. **Welcome handles empty names** - `welcome` uses `name.strip() or 'friend'`.
-
-The README-only commit **Touch only the README** is omitted. The header lists names `greet → welcome` and files `hello.py → greetings.py`. Open `/tmp/funchist-timeline.html` to read the same five cards with each body.
-
-Asking for the new name recovers the earlier history:
+## Usage
 
 ```bash
-PYTHONPATH=src python3 -m funchist /tmp/funchist-demo-repo welcome --html /tmp/funchist-welcome.html
-```
-
-## Run on another repository
-
-```bash
+# Follow a function in any local git repository
 funchist path/to/repo greet
+
+# Export a self-contained HTML timeline and JSON output
 funchist path/to/repo greet --html timeline.html --json timeline.json
+
+# Target a class method, starting file, or specific revision
 funchist path/to/repo Greeter.greet --file hello.py --rev HEAD
 ```
 
-`--file` only chooses where to find the function first. Later moves are still followed.
+- `--file` only selects where to locate the function first; subsequent moves to other files are still followed.
+- **Exit codes:** `0` when at least one changing commit is found, `1` when the function never appears, `2` when the target path is not a git repository.
 
-Exit status is `0` when at least one changing commit is found, `1` when the function never appears, and `2` when the path is not a git repository.
+---
 
-## Tests
+## How it works
 
-The suite builds the same fixture repository: `greet` is added, left alone by a README-only commit, edited twice, then renamed to `welcome` and moved to `greetings.py`.
+```
+repo + function name
+        │
+     gitcmd.py         read-only git: rev-list, ls-tree, show
+        │
+     extract.py        Python AST extractor + lightweight JS/TS matcher
+        │
+     follow.py         same name first; otherwise one unambiguous body match
+        │
+     history.py        locate latest definition, walk backward to birth & forward to HEAD
+        │
+     cli.py            terminal output + optional HTML timeline and JSON
+```
+
+### Scope & limits
+
+- Follows **first-parent** commits (side branches are not expanded).
+- Rename/move tracking requires a similar body; a rename combined with a near-total rewrite can break the chain. Ambiguous ties stop rather than guess.
+- Compares source text, so reformatting a function counts as a change.
+- Python extraction requires parseable syntax per commit; binary/undecodable files are skipped. The repository is read, never executed.
+
+---
+
+## Development
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
 ```
-
-## Architecture
-
-```
-repo + function name
-        |
-     gitcmd.py         read-only git: rev-list, ls-tree, show
-        |
-     extract.py        Python AST, plus a small JavaScript matcher
-        |
-     follow.py         same name first; otherwise one clear body match
-        |
-     history.py        find the latest definition, walk backward and forward
-        |
-     cli.py            text on stdout; optional HTML timeline and JSON
-```
-
-`trace_function()` finds the latest commit that still has the requested name, then walks backward to the birth of that body and forward to `HEAD`. At each commit it prefers the same name. If that name is gone, it accepts one other function whose body is similar after the name itself is ignored. That is how a rename-plus-move stays on one timeline.
-
-## Limits
-
-- History follows first-parent commits. Side branches are not expanded.
-- Rename and move matching needs a similar body. A rename that also rewrites most of the function can break the link.
-- If two candidate functions look equally similar, the walk stops rather than guess.
-- Python extraction needs a parseable file. A syntax error hides functions in that file for that commit.
-- JavaScript and TypeScript matching is brace-based and does not understand every syntax form.
-- The tool compares source text. A reformat of the function counts as a change.
-- Binary files and undecodable blobs are skipped.
-- The repository is read, not executed.
 
 ## License
 
